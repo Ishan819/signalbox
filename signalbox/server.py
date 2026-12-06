@@ -96,13 +96,15 @@ load();
 
 
 def make_server(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask_detector=None,
-                vip: set[str] | None = None, mute: set[str] | None = None, now=None) -> ThreadingHTTPServer:
+                vip: set[str] | None = None, mute: set[str] | None = None, now=None,
+                model=None) -> ThreadingHTTPServer:
     """Build the HTTP server without starting it (tests bind port 0 and run it in a thread)."""
     path = Path(path)
 
     def triage(mode: str = "full"):
         me, msgs = load_json(path)
-        return Triager(me, msgs, mode=mode, ask_detector=ask_detector, vip=vip, mute=mute, now=now).triage()
+        return Triager(me, msgs, mode=mode, ask_detector=ask_detector, vip=vip, mute=mute, now=now,
+                       model=model).triage()
 
     class Handler(BaseHTTPRequestHandler):
         def _json(self, obj, code=200):
@@ -170,7 +172,7 @@ def needs_you_item(t) -> dict:
 
 
 def serve(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask_detector=None,
-          vip: set[str] | None = None, mute: set[str] | None = None, now=None) -> None:
-    server = make_server(path, host, port, ask_detector, vip, mute, now=now)
+          vip: set[str] | None = None, mute: set[str] | None = None, now=None, model=None) -> None:
+    server = make_server(path, host, port, ask_detector, vip, mute, now=now, model=model)
     print(f"Signal running on http://{host}:{port}  (data: {path})")
     server.serve_forever()

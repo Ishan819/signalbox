@@ -30,6 +30,14 @@ def _timestamp(value: str):
     return ts if ts.tzinfo else ts.astimezone()
 
 
+def _model(args):
+    """--model model.json -> LogisticModel, or None to use the hand-set formula."""
+    if not getattr(args, "model", None):
+        return None
+    from .learn import LogisticModel
+    return LogisticModel.load(args.model)
+
+
 def _detector(args):
     return LLMAskDetector(args.llm) if getattr(args, "llm", None) else None
 
@@ -54,6 +62,7 @@ def main(argv=None) -> int:
         s.add_argument("--mute", action="append", default=[], help="always bury this sender or @domain")
         if name in ("triage", "digest", "serve", "due"):
             s.add_argument("--now", type=_timestamp, help="pretend it's this time (ISO 8601), e.g. for the demo inbox")
+            s.add_argument("--model", help="score with weights saved by `signalbox train --save`")
         if name == "due":
             s.add_argument("--hours", type=_positive_int, default=48, help="look this many hours ahead")
             s.add_argument("--json", action="store_true", help="machine-readable output")
@@ -66,6 +75,12 @@ def main(argv=None) -> int:
         if name == "eval":
             s.add_argument("--learn", action="store_true",
                            help="also fit weights on your labels (reported with 4-fold cross-validation)")
+
+    tr = sub.add_parser("train", help="fit weights on your labels, report cross-validated metrics, save them")
+    tr.add_argument("data", help="Signal JSON file with labels")
+    tr.add_argument("--save", metavar="MODEL_JSON", help="write the fitted weights here (use with --model)")
+    tr.add_argument("--llm", choices=["anthropic", "gemini"], help="use an LLM for ask detection")
+    tr.add_argument("--folds", type=_positive_int, default=4, help="cross-validation folds (default 4)")
 
     im = sub.add_parser("import-mbox", help="convert an mbox (e.g. Gmail Takeout) to Signal JSON")
     im.add_argument("mbox")
@@ -95,6 +110,7 @@ def main(argv=None) -> int:
     gs.add_argument("--dry-run", action="store_true", help="score and report, don't touch Gmail labels")
     gs.add_argument("--watch", action="store_true", help="keep syncing every --interval seconds")
     gs.add_argument("--interval", type=_positive_int, default=600, help="seconds between syncs")
+    gs.add_argument("--model", help="score with weights saved by `signalbox train --save`")
 
     args = p.parse_args(argv)
     try:
@@ -115,7 +131,7 @@ def _run(args) -> int:
     elif args.cmd == "triage":
         me, msgs = load_json(args.data)
         ranked = Triager(me, msgs, mode=args.mode, ask_detector=_detector(args), now=args.now,
-                         vip=set(args.vip), mute=set(args.mute)).triage()[:args.top]
+                         vip=set(args.vip), mute=set(args.mute), model=_model(args)).triage()[:args.top]
         if args.json:
             print(json.dumps([t.to_dict() for t in ranked], indent=2))
             return 0
@@ -146,7 +162,7 @@ def _run(args) -> int:
         from .digest import build_digest
         me, msgs = load_json(args.data)
         results = Triager(me, msgs, ask_detector=_detector(args), now=args.now,
-                          vip=set(args.vip), mute=set(args.mute)).triage()
+                          vip=set(args.vip), mute=set(args.mute), model=_model(args)).triage()
         print(build_digest(results, me.name))
     elif args.cmd == "due":
         from datetime import datetime, timezone
@@ -154,7 +170,7 @@ def _run(args) -> int:
         me, msgs = load_json(args.data)
         now = args.now or datetime.now(timezone.utc)
         results = Triager(me, msgs, ask_detector=_detector(args), now=now,
-                          vip=set(args.vip), mute=set(args.mute)).triage()
+                          vip=set(args.vip), mute=set(args.mute), model=_model(args)).triage()
         soon = due_soon(results, now, hours=args.hours)
         if args.json:
             print(json.dumps([t.to_dict() for t in soon], indent=2))
@@ -165,6 +181,31 @@ def _run(args) -> int:
             when = t.due.astimezone().strftime("%a %d %b %H:%M")
             print(f"{t.due_label:<11} {when}  {(t.message.sender_name or t.message.sender)[:22]:<22} "
                   f"{t.message.subject[:40]}")
+    elif args.cmd == "train":
+        from .evaluate import evaluate_learned
+        from .learn import fit_all
+        if args.folds < 2:
+            print("error: --folds must be at least 2", file=sys.stderr)
+            return 1
+        me, msgs = load_json(args.data)
+        labeled = [m for m in msgs if m.label is not None]
+        positives = sum(bool(m.label) for m in labeled)
+        if not positives or positives == len(labeled):
+            print("Need labels of both kinds (\"needs me\" and \"doesn't\") -- label some in `serve` first.",
+                  file=sys.stderr)
+            return 1
+        detector = _detector(args)
+        cv_name = f"learned ({args.folds}-fold CV)"
+        res = {"hand-set formula": evaluate(me, msgs, modes=("full",), ask_detector=detector)["full"],
+               cv_name: evaluate_learned(me, msgs, ask_detector=detector, k=args.folds)}
+        print(format_table(res))
+        model = fit_all(Triager(me, msgs, ask_detector=detector).triage())
+        print("\nWeights (fit on all labels):\n" + model.explain())
+        if args.save:
+            cv = {k: round(v, 4) for k, v in res[cv_name].items() if isinstance(v, float)}
+            model.save(args.save, labeled=len(labeled), positives=positives, folds=args.folds, cv=cv)
+            print(f"\nSaved to {args.save}. Use it with --model {args.save} "
+                  f"(triage, digest, due, serve, gmail-sync).")
     elif args.cmd == "tune":
         from .evaluate import best_thresholds
         from .scorer import NEEDS_YOU
@@ -183,7 +224,7 @@ def _run(args) -> int:
     elif args.cmd == "serve":
         from .server import serve
         serve(args.data, port=args.port, ask_detector=_detector(args), vip=set(args.vip), mute=set(args.mute),
-              now=args.now)
+              now=args.now, model=_model(args))
     elif args.cmd == "import-mbox":
         me = Identity(args.name, set(args.me))
         msgs = load_mbox(args.mbox, me, limit=args.limit)
@@ -236,7 +277,7 @@ def _run(args) -> int:
                   f"replied:   {(m.sender_name or m.sender)[:30]:<30} {m.subject[:60]}  (would remove label)")
 
         sync_kwargs = dict(name=args.name, limit=args.limit, query=args.query, dry_run=args.dry_run,
-                           on_problem=problem, on_unlabeled=unlabeled)
+                           on_problem=problem, on_unlabeled=unlabeled, model=_model(args))
         if args.watch:
             gmail_sync.watch(client_factory, args.cache, interval=args.interval, on_sync=report, **sync_kwargs)
         else:

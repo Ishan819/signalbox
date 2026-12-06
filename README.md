@@ -147,7 +147,15 @@ python -m signalbox due demo_inbox.json              # what's overdue or due in 
 python -m signalbox stats demo_inbox.json            # who floods your inbox (unsubscribe candidates)
 python -m signalbox eval demo_inbox.json --learn     # also fit weights on your labels
 python -m signalbox tune demo_inbox.json             # suggest a needs-you threshold
+python -m signalbox train demo_inbox.json --save model.json   # fit weights, report cross-validated metrics
+python -m signalbox triage demo_inbox.json --model model.json # score with them instead of the formula
 ```
+
+**Saved models:** `train` fits the learned weights on all your labels and prints cross-validated
+metrics next to the hand-set formula, so you can see whether the model is worth using before you
+switch. `--save` writes the weights and those metrics to a small JSON file. `triage`, `digest`,
+`due`, `serve` and `gmail-sync` all take `--model model.json`. The model replaces the formula; VIP,
+mute and the already-replied rule still apply on top. Retrain whenever you add labels.
 
 **Demo time:** the demo inbox is dated 14 Nov 2026, so against today's date every deadline is
 overdue. Add `--now 2026-11-14T18:00Z` to `triage`, `digest`, `due` or `serve` to view it as of that

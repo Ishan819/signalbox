@@ -72,12 +72,14 @@ def explain(m: Message, a: AutomationResult, r: RelationshipResult, k: AskResult
 class Triager:
     def __init__(self, me: Identity, messages: list[Message], mode: str = "full",
                  ask_detector=None, now: datetime | None = None,
-                 vip: set[str] | None = None, mute: set[str] | None = None, tz: tzinfo | None = None):
+                 vip: set[str] | None = None, mute: set[str] | None = None, tz: tzinfo | None = None,
+                 model=None):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.me, self.messages, self.mode = me, messages, mode
         self.now = now or datetime.now(timezone.utc)    # for "due in 3h" / "overdue"
         self.tz = tz                                    # deadlines are read in this zone (None = local)
+        self.model = model                              # learn.LogisticModel: replaces the formula in "full"
         # Manual overrides: an address, a Slack id, or a whole domain written as "@example.com".
         self.vip = {v.lower() for v in vip or ()}
         self.mute = {v.lower() for v in mute or ()}
@@ -117,7 +119,11 @@ class Triager:
             k = HeuristicAskDetector().detect(m, self.me)
         else:
             k = AskResult(0.0)
-        s = combine(self.mode, a.score, r.score, k.score)
+        if self.model is not None and self.mode == "full":
+            from .learn import feature_vector
+            s = self.model.predict(feature_vector(a.score, r.score, k.score))
+        else:
+            s = combine(self.mode, a.score, r.score, k.score)
         if self._matches(m.sender, self.mute):
             s *= 0.1
             r.reasons.insert(0, "muted sender")

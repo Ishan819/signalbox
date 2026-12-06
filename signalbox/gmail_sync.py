@@ -76,7 +76,7 @@ def _save_labeled_ids(path: Path, ids: set[str]) -> None:
 
 def sync_once(client: GmailClient, cache_path: str | Path, name: str = "Me", limit: int = 50,
              query: str = "newer_than:7d", dry_run: bool = False, on_problem=None,
-             on_unlabeled=None) -> list[Message]:
+             on_unlabeled=None, model=None) -> list[Message]:
     """One sync pass. Returns the inbox messages newly labeled "Needs-You" this run.
 
     Messages labeled on an earlier run that you have since replied to get the label removed, and
@@ -108,7 +108,7 @@ def sync_once(client: GmailClient, cache_path: str | Path, name: str = "Me", lim
 
     save_json(cache_path, me, list(by_id.values()))
 
-    ranked = {t.message.id: t for t in Triager(me, list(by_id.values())).triage()}
+    ranked = {t.message.id: t for t in Triager(me, list(by_id.values()), model=model).triage()}
     newly_labeled: list[Message] = []
     label_id = None
     for msg_id in sorted(fetched_inbox_ids - labeled_ids):

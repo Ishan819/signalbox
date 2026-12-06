@@ -2,21 +2,32 @@
 
 A tiny logistic regression in pure Python (no numpy). It is trained on the three signals and
 their interactions and scored with k-fold cross-validation, so the reported numbers always come
-from messages the model never saw.
+from messages the model never saw. `signalbox train --save model.json` writes the weights to a
+small JSON file; `--model model.json` makes the Triager score with them instead of the formula.
 """
 from __future__ import annotations
 
+import json
 import math
 import random
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .scorer import Triage
+if TYPE_CHECKING:
+    from .scorer import Triage
 
 FEATURES = ["bias", "human", "relationship", "ask", "human×ask", "human×relationship", "human×ask×relationship"]
+MODEL_FORMAT = "signalbox-model"
+MODEL_VERSION = 1
+
+
+def feature_vector(automation: float, relationship: float, ask: float) -> list[float]:
+    h, r, k = 1 - automation, relationship, ask
+    return [1.0, h, r, k, h * k, h * r, h * k * r]
 
 
 def features(t: Triage) -> list[float]:
-    h, r, k = 1 - t.automation.score, t.relationship.score, t.ask.score
-    return [1.0, h, r, k, h * k, h * r, h * k * r]
+    return feature_vector(t.automation.score, t.relationship.score, t.ask.score)
 
 
 def _sigmoid(z: float) -> float:
@@ -49,6 +60,35 @@ class LogisticModel:
 
     def explain(self) -> str:
         return "\n".join(f"  {name:<26} {w:+.2f}" for name, w in zip(FEATURES, self.w))
+
+    def save(self, path: str | Path, **meta) -> None:
+        """Write the weights (plus any metadata, e.g. label counts and CV metrics) as JSON."""
+        from .loaders import atomic_write_text
+        payload = {"format": MODEL_FORMAT, "version": MODEL_VERSION, "features": FEATURES,
+                   "weights": self.w, **meta}
+        atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+
+    @classmethod
+    def load(cls, path: str | Path) -> "LogisticModel":
+        """Read a model saved by `save`. Raises FileNotFoundError, or InvalidDataError naming the file."""
+        from .loaders import InvalidDataError
+        path = Path(path)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise InvalidDataError(f"{path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict) or data.get("format") != MODEL_FORMAT:
+            raise InvalidDataError(f"{path} is not a signalbox model (run `signalbox train --save {path.name}`)")
+        if data.get("version") != MODEL_VERSION:
+            raise InvalidDataError(f"{path}: model version {data.get('version')!r} is not supported "
+                                   f"(expected {MODEL_VERSION}); retrain it")
+        if data.get("features") != FEATURES:
+            raise InvalidDataError(f"{path} was trained on different features; retrain it")
+        weights = data.get("weights")
+        if (not isinstance(weights, list) or len(weights) != len(FEATURES)
+                or not all(isinstance(w, (int, float)) and math.isfinite(w) for w in weights)):
+            raise InvalidDataError(f"{path}: \"weights\" must be {len(FEATURES)} finite numbers")
+        return cls([float(w) for w in weights])
 
 
 def cross_validated_scores(results: list[Triage], k: int = 4, seed: int = 0) -> dict[str, float]:

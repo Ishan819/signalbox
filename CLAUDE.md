@@ -23,6 +23,7 @@ node --test extension/tests/*.test.js                 # extension tests (Node's 
 python -m signalbox generate --out demo_inbox.json    # labeled synthetic inbox
 python -m signalbox eval demo_inbox.json --learn      # benchmark table, incl. learned weights (4-fold CV)
 python -m signalbox due demo_inbox.json --now 2026-11-14T18:00Z   # deadlines due in 48h (demo is dated Nov 2026)
+python -m signalbox train demo_inbox.json --save model.json   # fit + CV metrics; use with --model
 python -m signalbox serve demo_inbox.json             # web UI + /api on http://127.0.0.1:8000
 python -m signalbox gmail-sync --dry-run              # score live Gmail without touching labels (needs gmail-auth first)
 ```
@@ -41,7 +42,7 @@ signalbox/
                    urgency ranking (urgency_key)
   deadline.py      deadline phrases -> datetimes (relative to send time, local tz), due labels, due_soon()
   evaluate.py      metrics, ablation, threshold tuning
-  learn.py         pure-Python logistic regression
+  learn.py         pure-Python logistic regression; LogisticModel.save()/load() for --model files
   digest.py        daily summary
   stats.py         noisy-sender report
   synth.py         synthetic benchmark inbox
