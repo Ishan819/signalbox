@@ -16,62 +16,22 @@ won't apply, a corrupt cache file) are reported through `on_problem` and the res
 """
 from __future__ import annotations
 
-import json
 import time
-from datetime import datetime
 from pathlib import Path
 
 from .gmail_api import GmailAPIError, GmailClient, ensure_label, message_from_gmail
 from .gmail_auth import GmailAuthError
-from .loaders import atomic_write_text, load_json, save_json
-from .models import Identity, Message
+from .loaders import save_json
+from .models import Message
 from .scorer import Triager
+from .syncing import load_cache as _load_cache
+from .syncing import load_labeled_ids as _load_labeled_ids
+from .syncing import report as _report
+from .syncing import run_watch
+from .syncing import save_labeled_ids as _save_labeled_ids
+from .syncing import state_path as _state_path
 
 LABEL_NAME = "Needs-You"
-
-
-def _set_aside(path: Path, on_problem, why: str) -> None:
-    """Move a corrupt state file out of the way (kept for inspection) so the sync can rebuild it."""
-    backup = path.with_name(f"{path.name}.corrupt-{datetime.now():%Y%m%d-%H%M%S}")
-    path.replace(backup)
-    _report(on_problem, f"{path} was unreadable ({why}); moved to {backup.name} and starting fresh")
-
-
-def _report(on_problem, text: str) -> None:
-    if on_problem:
-        on_problem(text)
-
-
-def _load_cache(path: Path, name: str, me_address: str, on_problem=None) -> tuple[Identity, dict[str, Message]]:
-    if path.exists():
-        try:
-            me, msgs = load_json(path)
-            me.addresses.add(me_address)
-            return me, {m.id: m for m in msgs}
-        except ValueError as exc:
-            _set_aside(path, on_problem, str(exc))
-    return Identity(name, {me_address}), {}
-
-
-def _state_path(cache_path: Path) -> Path:
-    return cache_path.with_suffix(".labeled.json")
-
-
-def _load_labeled_ids(path: Path, on_problem=None) -> set[str]:
-    if not path.exists():
-        return set()
-    try:
-        data = json.loads(path.read_text())
-        if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
-            raise ValueError("expected a JSON list of message ids")
-        return set(data)
-    except ValueError as exc:
-        _set_aside(path, on_problem, str(exc))
-        return set()
-
-
-def _save_labeled_ids(path: Path, ids: set[str]) -> None:
-    atomic_write_text(path, json.dumps(sorted(ids)))
 
 
 def sync_once(client: GmailClient, cache_path: str | Path, name: str = "Me", limit: int = 50,
@@ -158,19 +118,5 @@ def watch(client_factory, cache_path: str | Path, interval: float = 600, max_ite
     A GmailAuthError is reported and then re-raised: the loop stops, because retrying with
     revoked credentials every 10 minutes would never succeed.
     """
-    i = 0
-    while max_iterations is None or i < max_iterations:
-        error = newly_labeled = None
-        try:
-            newly_labeled = sync_once(client_factory(), cache_path, **sync_kwargs)
-        except GmailAuthError as exc:
-            if on_sync:
-                on_sync([], exc)
-            raise
-        except Exception as exc:
-            error = exc
-        if on_sync:
-            on_sync(newly_labeled or [], error)
-        i += 1
-        if max_iterations is None or i < max_iterations:
-            sleep(interval)
+    run_watch(lambda: sync_once(client_factory(), cache_path, **sync_kwargs), interval=interval,
+              max_iterations=max_iterations, on_sync=on_sync, sleep=sleep, fatal=(GmailAuthError,))

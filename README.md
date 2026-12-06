@@ -46,11 +46,13 @@ flowchart LR
         MBOX["Gmail Takeout<br/>.mbox"]
         SLACK["Slack export<br/>folder"]
         GAPI["Gmail API<br/>(gmail-sync)"]
+        IMAP["any IMAP server<br/>(imap-sync)"]
     end
 
-    MBOX --> LOAD["loaders.py /<br/>gmail_api.py"]
+    MBOX --> LOAD["loaders.py /<br/>gmail_api.py /<br/>imap_sync.py"]
     SLACK --> LOAD
     GAPI --> LOAD
+    IMAP --> LOAD
     LOAD --> JSON[("Signal JSON<br/>me + messages")]
 
     JSON --> TRIAGE
@@ -70,6 +72,8 @@ flowchart LR
     TRIAGE --> SERVER["server.py<br/>web UI + /api"]
     TRIAGE --> SYNC["gmail_sync.py"]
     SYNC -- "Needs-You label" --> GMAIL(["Gmail"])
+    TRIAGE --> ISYNC["imap_sync.py"]
+    ISYNC -- "flag" --> MAILBOX(["IMAP mailbox"])
     SERVER -- "/api/needs-you" --> EXT["Chrome extension"]
     EXT -- "highlights rows" --> GMAIL
     SERVER -- "/api/label" --> JSON
@@ -229,6 +233,40 @@ only reports it).
   `--watch` stops instead of retrying every 10 minutes. Apps left in "Testing" get refresh tokens that
   expire after 7 days.
 
+## IMAP live mode (Yahoo, iCloud, Fastmail, and others)
+
+`imap-sync` runs the same loop over IMAP, using the standard library's `imaplib`: it pulls recent
+Inbox and Sent mail into a local cache (`--cache`, default `imap_cache.json`), scores it, and **flags**
+the messages that need you. Flagged is the standard IMAP flag that every mail app shows as a flag or
+star. Once you reply in the thread, the flag comes off. A message you had already flagged yourself is
+never touched.
+
+```bash
+# 1. Make an app password at your provider (Yahoo, iCloud and Fastmail all require one for IMAP)
+# 2. Give it to Signal at run time; it's never written to a file:
+export SIGNAL_IMAP_PASSWORD='xxxx xxxx xxxx xxxx'
+#    ...or keep it in the macOS Keychain and pass --keychain:
+security add-generic-password -s signalbox-imap -a you@yahoo.com -w   # prompts for the password
+
+python -m signalbox imap-sync --provider yahoo --user you@yahoo.com --dry-run   # preview, changes nothing
+python -m signalbox imap-sync --provider icloud --user you@icloud.com --keychain --watch
+python -m signalbox imap-sync --host imap.example.com --user you@example.com   # any other IMAP server
+```
+
+`--provider` is `yahoo`, `icloud`, `fastmail` or `gmail`; it fills in the server and the usual Sent
+folder name. Signal looks for the folder the server tags as Sent first, and `--sent-folder` overrides
+it. `--mark keyword` sets a `Needs-You` keyword instead of the flag, on servers that allow custom
+keywords. `--mark none` only reports. `--dry-run`, `--watch`, `--interval`, `--limit` and `--model`
+work like they do for `gmail-sync`, and `--days` (default 7) sets what counts as recent. Signal opens
+folders read-only and fetches with `BODY.PEEK`, so syncing never marks mail as read. A wrong
+password stops `--watch` with an error. A dropped connection only fails that cycle, which is retried.
+
+**Outlook.com, Hotmail and Microsoft 365 aren't supported.** Microsoft turned off password logins
+for IMAP on these accounts and only accepts OAuth now. An app password can't get in, so `imap-sync`
+refuses those hosts with an explanation instead of failing at login. Supporting them would need a
+Microsoft OAuth flow like `gmail-auth`. For Gmail, `gmail-sync` is still the better choice, because
+it uses real labels and its thread ids match the Chrome extension.
+
 ## Chrome extension (Gmail web)
 
 `extension/` is a Manifest V3 extension that marks needs-you rows (orange) and worth-a-look rows (amber)
@@ -262,6 +300,9 @@ signalbox/
   gmail_auth.py    Gmail live mode: OAuth (local-loopback flow with PKCE, token refresh)
   gmail_api.py     Gmail live mode: REST client with retries, Gmail message → Signal Message
   gmail_sync.py    Gmail live mode: cache + score + label, one-shot or --watch
+  imap_sync.py     IMAP live mode (imaplib): cache + score + flag, password from env var or Keychain
+  syncing.py       cache, already-marked sidecar, corrupt-file recovery and watch loop shared by both
+  deadline.py      deadline phrases → dates, "due in 3h" labels
 extension/         Chrome extension (Manifest V3) that highlights needs-you rows in Gmail web
 tests/             pytest suite (python -m pytest -q); extension tests: node --test extension/tests/*.test.js
 ```
@@ -283,6 +324,11 @@ and both test suites must pass.
 - [x] **Gmail live mode**: Gmail API + OAuth, apply a `Needs-You` label every 10 minutes
 - [x] **Chrome extension for Gmail web**: highlight needs-you messages in the inbox
 - [x] Hardened sync and importers: retries, corrupt-file recovery, malformed exports
+- [x] Drop messages you already replied to
+- [x] Deadlines as real dates, urgency ranking, `signalbox due`
+- [x] Save trained weights (`train --save`) and score with them everywhere (`--model`)
+- [x] **IMAP live mode** for Yahoo, iCloud, Fastmail and any IMAP server
+- [ ] Outlook.com / Microsoft 365 (needs a Microsoft OAuth flow; passwords no longer work)
 - [ ] Chrome extension for **Slack web**
 - [ ] Publish the extension to the Chrome Web Store
 - [ ] Benchmark on a real, hand-labeled inbox and publish those numbers

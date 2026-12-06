@@ -7,6 +7,8 @@ slack.json
 demo_inbox.json
 gmail_token.json
 gmail_cache.json
+imap_cache.json
+model.json
 *.labeled.json
 *.corrupt-*
 .*.tmp

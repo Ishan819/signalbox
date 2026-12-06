@@ -12,8 +12,9 @@ try to detect AI-written text. It combines three explainable signals:
   offline, or an LLM with `--llm`
 
 `scorer.py` combines them into a score, a tier (`needs_you` / `worth_a_look` / `low`) and a one-line
-reason. Inputs are an mbox, a Slack export, or live Gmail (`gmail-sync`). Outputs are the CLI, the web
-UI, a `Needs-You` Gmail label, and the Chrome extension that highlights rows in Gmail web.
+reason. Inputs are an mbox, a Slack export, live Gmail (`gmail-sync`) or any IMAP mailbox
+(`imap-sync`). Outputs are the CLI, the web UI, a `Needs-You` Gmail label, an IMAP flag, and the
+Chrome extension that highlights rows in Gmail web.
 
 ## Commands
 
@@ -26,6 +27,7 @@ python -m signalbox due demo_inbox.json --now 2026-11-14T18:00Z   # deadlines du
 python -m signalbox train demo_inbox.json --save model.json   # fit + CV metrics; use with --model
 python -m signalbox serve demo_inbox.json             # web UI + /api on http://127.0.0.1:8000
 python -m signalbox gmail-sync --dry-run              # score live Gmail without touching labels (needs gmail-auth first)
+python -m signalbox imap-sync --provider fastmail --user you@x.com --dry-run   # password from $SIGNAL_IMAP_PASSWORD
 ```
 
 ## Layout
@@ -50,6 +52,8 @@ signalbox/
   gmail_auth.py    OAuth (loopback + PKCE), token refresh, GmailAuthError
   gmail_api.py     Gmail REST client with retries; Gmail message -> Message
   gmail_sync.py    sync_once() and watch(): cache, score, apply Needs-You label, remove it once you reply
+  imap_sync.py     IMAP over imaplib: ImapMailbox wrapper, get_password (env/Keychain), sync_once(), watch()
+  syncing.py       shared by both syncs: cache, .labeled.json sidecar, corrupt-file recovery, run_watch()
 extension/         Chrome extension, Manifest V3, plain JS, no build step
   match.js         pure id-matching logic (the only part with tests)
   tests/           node:test tests for match.js
@@ -66,7 +70,10 @@ docs/              screenshot used by the README
   `TZ` (see `utc_local_time` in `tests/test_deadline.py`).
 - **Every feature gets a test.** Tests never hit the network or a real account; use the existing seams
   (`GmailClient(request=...)`, `_request(urlopen=..., sleep=...)`, `LLMAskDetector(llm=...)`,
-  `watch(sleep=..., max_iterations=...)`, `make_server(port=0)`).
+  `watch(sleep=..., max_iterations=...)`, `make_server(port=0)`, `ImapMailbox(FakeIMAP(...))` and
+  `connect(imap_factory=...)` in `tests/test_imap_sync.py`, `get_password(environ=..., run=..., platform=...)`).
+- **Passwords never touch disk.** IMAP passwords come from an env var or the macOS Keychain at run time;
+  don't add a flag that takes one on the command line or saves it.
 - **Update the README results table whenever benchmark numbers change.** Copy them from
   `python -m signalbox eval demo_inbox.json --learn` output.
 - **Never invent numbers.** Every figure in the README or a commit message must come from real command
@@ -77,5 +84,5 @@ docs/              screenshot used by the README
   Co-Authored-By: Claude <noreply@anthropic.com>
   ```
 
-- Never commit credentials or mail: `gmail_token.json`, `gmail_cache.json`, `*.labeled.json`,
+- Never commit credentials or mail: `gmail_token.json`, `gmail_cache.json`, `imap_cache.json`, `*.labeled.json`,
   `*.corrupt-*`, `*.mbox`, `me.json` and `slack.json` are git-ignored. Check before committing.

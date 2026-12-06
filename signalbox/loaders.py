@@ -109,6 +109,15 @@ def load_mbox(path: str | Path, me: Identity, limit: int | None = None) -> list[
 
 
 def _mbox_message(msg, i: int) -> Message:
+    return message_from_email(msg, fallback_id=f"mbox-{i}")
+
+
+def message_from_email(msg, fallback_id: str, id: str | None = None) -> Message:
+    """An email.message.Message (from an mbox, IMAP, ...) -> Signal Message.
+
+    The id is `id` if given, else the Message-ID header, else `fallback_id`. The thread is
+    X-GM-THRID (Gmail), else the first References / In-Reply-To id, else the message's own id.
+    """
     name, addr = parseaddr(_decode(msg.get("From")))
     try:
         ts = parsedate_to_datetime(msg.get("Date"))
@@ -119,7 +128,7 @@ def _mbox_message(msg, i: int) -> Message:
     refs = str(msg.get("References") or msg.get("In-Reply-To") or "").split()
     thread = msg.get("X-GM-THRID") or (refs[0] if refs else msg.get("Message-ID"))
     return Message(
-        id=str(msg.get("Message-ID") or f"mbox-{i}"),
+        id=id or str(msg.get("Message-ID") or fallback_id),
         channel="email",
         sender=addr,
         sender_name=name,

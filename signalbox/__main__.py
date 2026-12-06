@@ -8,6 +8,7 @@ import sys
 from .ask import LLMAskDetector
 from .evaluate import evaluate, format_table
 from .gmail_auth import GmailAuthError
+from .imap_sync import ImapAuthError
 from .loaders import InvalidDataError, load_json, load_mbox, load_slack_export, save_json
 from .models import Identity
 from .scorer import MODES, Triager
@@ -112,10 +113,34 @@ def main(argv=None) -> int:
     gs.add_argument("--interval", type=_positive_int, default=600, help="seconds between syncs")
     gs.add_argument("--model", help="score with weights saved by `signalbox train --save`")
 
+    ims = sub.add_parser("imap-sync", help="flag what needs you in any IMAP mailbox (Yahoo, iCloud, Fastmail, ...)")
+    ims.add_argument("--provider", choices=["gmail", "yahoo", "icloud", "fastmail"],
+                     help="fills in --host and the usual Sent folder name")
+    ims.add_argument("--host", help="IMAP server, e.g. imap.example.com (needed without --provider)")
+    ims.add_argument("--port", type=_positive_int, default=993)
+    ims.add_argument("--user", required=True, help="login, usually your email address")
+    ims.add_argument("--me", action="append", default=[], help="another address of yours (repeatable)")
+    ims.add_argument("--password-env", default="SIGNAL_IMAP_PASSWORD",
+                     help="environment variable holding the (app) password (default SIGNAL_IMAP_PASSWORD)")
+    ims.add_argument("--keychain", action="store_true",
+                     help="read the password from the macOS Keychain (service signalbox-imap, account --user)")
+    ims.add_argument("--sent-folder", help="your Sent folder, if it isn't found automatically")
+    ims.add_argument("--mark", choices=["flag", "keyword", "none"], default="flag",
+                     help="flag: set \\Flagged (default); keyword: set a Needs-You keyword; none: only report")
+    ims.add_argument("--cache", default="imap_cache.json")
+    ims.add_argument("--name", default="Me")
+    ims.add_argument("--limit", type=_positive_int, default=50, help="max messages to fetch per folder")
+    ims.add_argument("--days", type=_positive_int, default=7, help="how far back counts as recent")
+    ims.add_argument("--dry-run", action="store_true", help="score and report, don't change anything on the server")
+    ims.add_argument("--watch", action="store_true", help="keep syncing every --interval seconds")
+    ims.add_argument("--interval", type=_positive_int, default=600, help="seconds between syncs")
+    ims.add_argument("--model", help="score with weights saved by `signalbox train --save`")
+
     args = p.parse_args(argv)
     try:
         return _run(args)
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, InvalidDataError, GmailAuthError) as exc:
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, InvalidDataError, GmailAuthError,
+            ImapAuthError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -286,6 +311,56 @@ def _run(args) -> int:
             except GmailAPIError as exc:
                 report([], exc)
                 return 1
+    elif args.cmd == "imap-sync":
+        return _imap_sync(args)
+    return 0
+
+
+def _imap_sync(args) -> int:
+    from . import imap_sync
+    host, preferred_sent = (imap_sync.PROVIDERS[args.provider] if args.provider else (None, []))
+    host = args.host or host
+    if not host:
+        print("error: pass --provider or --host", file=sys.stderr)
+        return 1
+    if imap_sync.is_microsoft(host):
+        print("error: Outlook.com, Hotmail and Microsoft 365 only allow OAuth for IMAP, not passwords, so "
+              "imap-sync can't log in to them. See the README (IMAP live mode).", file=sys.stderr)
+        return 1
+    password = imap_sync.get_password(args.user, env_var=args.password_env, keychain=args.keychain)
+    addresses = {a for a in [args.user, *args.me] if "@" in a} or {args.user}
+
+    def mailbox_factory():
+        return imap_sync.connect(host, args.user, password, port=args.port)
+
+    def report(newly, error):
+        if error:
+            print(f"sync failed: {error}", file=sys.stderr)
+        for m in newly:
+            print(f"needs-you: {(m.sender_name or m.sender)[:30]:<30} {m.subject[:60]}")
+
+    def problem(text):
+        print(f"warning: {text}", file=sys.stderr)
+
+    def unmarked(m):
+        what = "would unflag" if args.dry_run else "unflagged"
+        print(f"replied:   {(m.sender_name or m.sender)[:30]:<30} {m.subject[:60]}  ({what})")
+
+    kw = dict(addresses=addresses, name=args.name, limit=args.limit, days=args.days, sent_folder=args.sent_folder,
+              preferred_sent=preferred_sent, mark=args.mark, dry_run=args.dry_run, on_problem=problem,
+              on_unlabeled=unmarked, model=_model(args))
+    if args.watch:
+        imap_sync.watch(mailbox_factory, args.cache, interval=args.interval, on_sync=report, **kw)
+        return 0
+    try:
+        mailbox = mailbox_factory()
+        try:
+            report(imap_sync.sync_once(mailbox, args.cache, **kw), None)
+        finally:
+            mailbox.logout()
+    except imap_sync.ImapError as exc:
+        report([], exc)
+        return 1
     return 0
 
 
