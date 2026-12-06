@@ -14,3 +14,9 @@ tr.zA.signal-worth-a-look { box-shadow: inset 4px 0 0 #ca8a04; }
 }
 tr.zA.signal-needs-you .signal-badge { background: #c2410c; }
 tr.zA.signal-worth-a-look .signal-badge { background: #a16207; }
+
+/* Slack web (slack.js) */
+.signal-slack-needs-you { box-shadow: inset 4px 0 0 #c2410c; }
+.signal-slack-worth-a-look { box-shadow: inset 4px 0 0 #ca8a04; }
+.signal-slack-needs-you .signal-badge { background: #c2410c; }
+.signal-slack-worth-a-look .signal-badge { background: #a16207; }

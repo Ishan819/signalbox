@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .loaders import load_json, save_json
-from .scorer import MODES, Triager
+from .scorer import MODES, Triager, urgency_key
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -98,13 +98,23 @@ load();
 def make_server(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask_detector=None,
                 vip: set[str] | None = None, mute: set[str] | None = None, now=None,
                 model=None) -> ThreadingHTTPServer:
-    """Build the HTTP server without starting it (tests bind port 0 and run it in a thread)."""
-    path = Path(path)
+    """Build the HTTP server without starting it (tests bind port 0 and run it in a thread).
+
+    `path` may be one Signal JSON file or several (e.g. gmail_cache.json and slack.json). Each file
+    is scored on its own, with its own identity and relationship graph, and the results are merged,
+    so the web UI and /api/needs-you (Gmail and Slack extension alike) cover all of them.
+    """
+    paths = [Path(p) for p in ([path] if isinstance(path, (str, Path)) else path)]
 
     def triage(mode: str = "full"):
-        me, msgs = load_json(path)
-        return Triager(me, msgs, mode=mode, ask_detector=ask_detector, vip=vip, mute=mute, now=now,
-                       model=model).triage()
+        results = []
+        for p in paths:
+            me, msgs = load_json(p)
+            results += Triager(me, msgs, mode=mode, ask_detector=ask_detector, vip=vip, mute=mute, now=now,
+                               model=model).triage()
+        if len(paths) > 1:
+            results.sort(key=urgency_key)
+        return results
 
     class Handler(BaseHTTPRequestHandler):
         def _json(self, obj, code=200):
@@ -145,15 +155,16 @@ def make_server(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask
                 msg_id, label = req["id"], req["label"]
             except (ValueError, KeyError, TypeError):
                 return self._json({"error": "expected JSON {\"id\": ..., \"label\": true|false|null}"}, 400)
-            me, msgs = load_json(path)
-            found = False
-            for m in msgs:
-                if m.id == msg_id:
-                    m.label, found = label, True
-            if not found:
-                return self._json({"error": "unknown message id"}, 404)
-            save_json(path, me, msgs)
-            self._json({"ok": True})
+            for p in paths:
+                me, msgs = load_json(p)
+                found = False
+                for m in msgs:
+                    if m.id == msg_id:
+                        m.label, found = label, True
+                if found:
+                    save_json(p, me, msgs)
+                    return self._json({"ok": True})
+            return self._json({"error": "unknown message id"}, 404)
 
         def log_message(self, *args):
             pass
@@ -166,7 +177,8 @@ HIGHLIGHT_TIERS = ("needs_you", "worth_a_look")
 
 def needs_you_item(t) -> dict:
     m = t.message
-    return {"id": m.id, "thread_id": m.thread_id, "sender": m.sender, "sender_name": m.sender_name,
+    return {"id": m.id, "channel": m.channel, "thread_id": m.thread_id, "sender": m.sender,
+            "sender_name": m.sender_name,
             "subject": m.subject, "score": round(t.score, 4), "tier": t.tier, "why": t.why,
             "due": t.due.isoformat() if t.due else None, "due_label": t.due_label}
 
@@ -174,5 +186,6 @@ def needs_you_item(t) -> dict:
 def serve(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask_detector=None,
           vip: set[str] | None = None, mute: set[str] | None = None, now=None, model=None) -> None:
     server = make_server(path, host, port, ask_detector, vip, mute, now=now, model=model)
-    print(f"Signal running on http://{host}:{port}  (data: {path})")
+    shown = path if isinstance(path, (str, Path)) else ", ".join(str(p) for p in path)
+    print(f"Signal running on http://{host}:{port}  (data: {shown})")
     server.serve_forever()

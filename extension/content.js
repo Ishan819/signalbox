@@ -3,7 +3,7 @@
 // and a tooltip to rows whose thread id is in the local server's feed.
 (function () {
   "use strict";
-  const { buildIndex, lookup, tooltip } = globalThis.SignalMatch;
+  const { buildIndex, forChannel, lookup, tooltip } = globalThis.SignalMatch;
   const REFRESH_MS = 60 * 1000;
   const CLASSES = { needs_you: "signal-needs-you", worth_a_look: "signal-worth-a-look" };
 
@@ -65,7 +65,7 @@
         console.debug("[Signal]", resp.error);
         return;
       }
-      index = buildIndex(resp.items);
+      index = buildIndex(forChannel(resp.items, "email"));
       schedule();
     });
   }

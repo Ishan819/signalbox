@@ -57,7 +57,10 @@ def main(argv=None) -> int:
                         ("tune", "suggest a needs_you threshold from your labels"),
                         ("due", "what's due soon (overdue first), from deadlines in your messages")]:
         s = sub.add_parser(name, help=help_)
-        s.add_argument("data", help="Signal JSON file")
+        if name == "serve":
+            s.add_argument("data", nargs="+", help="Signal JSON file(s), e.g. gmail_cache.json slack.json")
+        else:
+            s.add_argument("data", help="Signal JSON file")
         s.add_argument("--llm", choices=["anthropic", "gemini"], help="use an LLM for ask detection")
         s.add_argument("--vip", action="append", default=[], help="always surface this sender or @domain")
         s.add_argument("--mute", action="append", default=[], help="always bury this sender or @domain")

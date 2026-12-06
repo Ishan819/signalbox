@@ -14,7 +14,8 @@ try to detect AI-written text. It combines three explainable signals:
 `scorer.py` combines them into a score, a tier (`needs_you` / `worth_a_look` / `low`) and a one-line
 reason. Inputs are an mbox, a Slack export, live Gmail (`gmail-sync`) or any IMAP mailbox
 (`imap-sync`). Outputs are the CLI, the web UI, a `Needs-You` Gmail label, an IMAP flag, and the
-Chrome extension that highlights rows in Gmail web.
+Chrome extension that highlights rows in Gmail web and Slack web. Slack has no live sync yet: Slack
+web highlights come from the last `import-slack` export.
 
 ## Commands
 
@@ -48,14 +49,15 @@ signalbox/
   digest.py        daily summary
   stats.py         noisy-sender report
   synth.py         synthetic benchmark inbox
-  server.py        make_server()/serve(): web UI, /api/triage, /api/label, /api/needs-you
+  server.py        make_server()/serve(): one or more data files; web UI, /api/triage, /api/label, /api/needs-you
   gmail_auth.py    OAuth (loopback + PKCE), token refresh, GmailAuthError
   gmail_api.py     Gmail REST client with retries; Gmail message -> Message
   gmail_sync.py    sync_once() and watch(): cache, score, apply Needs-You label, remove it once you reply
   imap_sync.py     IMAP over imaplib: ImapMailbox wrapper, get_password (env/Keychain), sync_once(), watch()
   syncing.py       shared by both syncs: cache, .labeled.json sidecar, corrupt-file recovery, run_watch()
 extension/         Chrome extension, Manifest V3, plain JS, no build step
-  match.js         pure id-matching logic (the only part with tests)
+  match.js         pure id-matching logic for Gmail and Slack (the only part with tests)
+  content.js       Gmail web content script;  slack.js  Slack web content script
   tests/           node:test tests for match.js
 tests/             pytest suite
 docs/              screenshot used by the README

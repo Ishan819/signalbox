@@ -76,6 +76,7 @@ flowchart LR
     ISYNC -- "flag" --> MAILBOX(["IMAP mailbox"])
     SERVER -- "/api/needs-you" --> EXT["Chrome extension"]
     EXT -- "highlights rows" --> GMAIL
+    EXT -- "highlights messages" --> SLACKWEB(["Slack web"])
     SERVER -- "/api/label" --> JSON
 ```
 
@@ -143,7 +144,7 @@ mode is designed to catch this case.
 
 ```bash
 python -m signalbox generate --out demo_inbox.json   # labeled demo inbox
-python -m signalbox serve demo_inbox.json            # http://127.0.0.1:8000
+python -m signalbox serve demo_inbox.json            # http://127.0.0.1:8000 (several files: serve a.json b.json)
 python -m signalbox eval demo_inbox.json             # metrics + ablation table
 python -m signalbox triage demo_inbox.json --top 10  # terminal view (add --json for scripts)
 python -m signalbox digest demo_inbox.json           # short Markdown summary of what needs you
@@ -267,11 +268,11 @@ refuses those hosts with an explanation instead of failing at login. Supporting 
 Microsoft OAuth flow like `gmail-auth`. For Gmail, `gmail-sync` is still the better choice, because
 it uses real labels and its thread ids match the Chrome extension.
 
-## Chrome extension (Gmail web)
+## Chrome extension (Gmail and Slack web)
 
 `extension/` is a Manifest V3 extension that marks needs-you rows (orange) and worth-a-look rows (amber)
-right in the Gmail inbox, with Signal's reason as a tooltip. It reads from your local `signalbox serve`
-only, and doesn't send your mail anywhere.
+right in the Gmail inbox and in Slack web (`app.slack.com`), with Signal's reason as a tooltip. It reads
+from your local `signalbox serve` only, and doesn't send your mail or messages anywhere.
 
 ```bash
 python -m signalbox gmail-sync --watch &           # keeps gmail_cache.json current
@@ -279,8 +280,20 @@ python -m signalbox serve gmail_cache.json         # the extension reads /api/ne
 # chrome://extensions → Developer mode → Load unpacked → pick the extension/ folder
 ```
 
+For Slack, give `serve` your Slack JSON as well. Each file is scored separately, with its own identity,
+and both are served from the same `/api/needs-you`:
+
+```bash
+python -m signalbox import-slack ./slack-export --me U0123ABC --name "Your Name" --out slack.json
+python -m signalbox serve gmail_cache.json slack.json
+```
+
+> **Slack data only comes from an export for now.** Signal has no live Slack sync yet, so Slack
+> web can only highlight messages that are in your last `import-slack` export. New messages won't be
+> marked until you export and import again. A live `slack-sync` is on the roadmap.
+
 [extension/README.md](extension/README.md) covers permissions, how rows are matched, and what to check
-if Gmail changes its markup.
+if Gmail or Slack changes its markup.
 
 ## Layout
 
@@ -303,7 +316,7 @@ signalbox/
   imap_sync.py     IMAP live mode (imaplib): cache + score + flag, password from env var or Keychain
   syncing.py       cache, already-marked sidecar, corrupt-file recovery and watch loop shared by both
   deadline.py      deadline phrases → dates, "due in 3h" labels
-extension/         Chrome extension (Manifest V3) that highlights needs-you rows in Gmail web
+extension/         Chrome extension (Manifest V3) that highlights needs-you rows in Gmail web and Slack web
 tests/             pytest suite (python -m pytest -q); extension tests: node --test extension/tests/*.test.js
 ```
 
@@ -329,6 +342,7 @@ and both test suites must pass.
 - [x] Save trained weights (`train --save`) and score with them everywhere (`--model`)
 - [x] **IMAP live mode** for Yahoo, iCloud, Fastmail and any IMAP server
 - [ ] Outlook.com / Microsoft 365 (needs a Microsoft OAuth flow; passwords no longer work)
-- [ ] Chrome extension for **Slack web**
+- [x] Chrome extension for **Slack web**
+- [ ] Live **slack-sync** (Slack Web API), so Slack web highlights aren't limited to your last export
 - [ ] Publish the extension to the Chrome Web Store
 - [ ] Benchmark on a real, hand-labeled inbox and publish those numbers

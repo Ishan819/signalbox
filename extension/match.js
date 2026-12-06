@@ -1,4 +1,5 @@
-// Pure matching logic shared by content.js and the node tests. No DOM, no chrome.* APIs.
+// Pure matching logic shared by content.js (Gmail), slack.js (Slack) and the node tests.
+// No DOM, no chrome.* APIs.
 //
 // Gmail web rows carry the thread id two ways:
 //   data-legacy-thread-id="18c2f0a1b2c3d4e5"        (hex, same as the Gmail API threadId)
@@ -72,12 +73,59 @@
     }
   }
 
+  // The feed can mix email and Slack items (`signalbox serve gmail_cache.json slack.json`).
+  // Items from an older server have no channel; those are email.
+  function forChannel(items, channel) {
+    return (items || []).filter((item) => (item.channel || "email") === channel);
+  }
+
+  // ---------------------------------------------------------------- Slack
+  // Slack identifies a message by its ts ("1700000000.123456"). In a Slack export, and so in
+  // signalbox, a message id is "<channel folder>-<ts>" and thread_id is the parent's ts. Slack web
+  // puts the ts on each message row as data-item-key.
+  const SLACK_TS = /(\d{9,11}\.\d{6})$/;
+
+  function slackTs(value) {
+    if (value === null || value === undefined) return null;
+    const m = String(value).trim().match(SLACK_TS);
+    return m ? m[1] : null;
+  }
+
+  function buildSlackIndex(items) {
+    const messages = new Map();
+    const threads = new Map();
+    const put = (map, key, item) => {
+      const prev = map.get(key);
+      if (!prev || item.score > prev.score) map.set(key, item);
+    };
+    for (const item of items || []) {
+      const ts = slackTs(item.id);
+      if (!ts) continue;
+      put(messages, ts, item);
+      const parent = slackTs(item.thread_id);
+      if (parent && parent !== ts) put(threads, parent, item); // a reply: mark its thread's parent too
+    }
+    return { messages, threads };
+  }
+
+  // -> { item, inThread } or null. A row matches its own message first; failing that, a parent
+  // message matches when one of its thread replies is what needs you.
+  function slackLookup(index, itemKey) {
+    const ts = slackTs(itemKey);
+    if (!ts) return null;
+    const own = index.messages.get(ts);
+    if (own) return { item: own, inThread: false };
+    const reply = index.threads.get(ts);
+    return reply ? { item: reply, inThread: true } : null;
+  }
+
   function tooltip(item) {
     const label = item.tier === "needs_you" ? "Needs you" : "Worth a look";
     return `Signal · ${label} (${item.score.toFixed(2)}) — ${item.why}`;
   }
 
-  const api = { DEFAULT_SERVER, idKeys, buildIndex, lookup, isLocalServer, tooltip };
+  const api = { DEFAULT_SERVER, idKeys, buildIndex, lookup, isLocalServer, tooltip, forChannel,
+    slackTs, buildSlackIndex, slackLookup };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SignalMatch = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

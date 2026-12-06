@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Signal for Gmail",
-  "version": "0.1.0",
-  "description": "Highlights the Gmail messages that actually need you, scored by your local signalbox server.",
+  "name": "Signal for Gmail and Slack",
+  "version": "0.2.0",
+  "description": "Highlights the Gmail and Slack messages that actually need you, scored by your local signalbox server.",
   "permissions": ["storage"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
   "background": { "service_worker": "background.js" },
@@ -10,6 +10,12 @@
     {
       "matches": ["https://mail.google.com/*"],
       "js": ["match.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://app.slack.com/*"],
+      "js": ["match.js", "slack.js"],
       "css": ["content.css"],
       "run_at": "document_idle"
     }

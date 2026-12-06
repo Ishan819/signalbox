@@ -1,5 +1,6 @@
-// Service worker: the only part of the extension that talks to the local signalbox server.
-// A content script on mail.google.com can't fetch http://127.0.0.1 itself (mixed content +
+// Service worker: the only part of the extension that talks to the local signalbox server (for both
+// the Gmail and the Slack content scripts).
+// A content script on mail.google.com or app.slack.com can't fetch http://127.0.0.1 itself (mixed content +
 // private network rules), but the extension can, through host_permissions.
 importScripts("match.js");
 const { DEFAULT_SERVER, isLocalServer } = self.SignalMatch;
