@@ -27,6 +27,7 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute
 .needs_you{border-left-color:var(--hot)}.worth_a_look{border-left-color:var(--warm)}
 .top{display:flex;gap:10px;align-items:baseline}.from{font-weight:600}.subj{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .score{font-variant-numeric:tabular-nums;color:var(--mute);font-size:12px}
+.due{font-size:12px;font-weight:600;color:var(--warm);white-space:nowrap}.due.over{color:var(--hot)}
 .body{margin:6px 0;white-space:pre-wrap}.why{font-size:13px;color:var(--mute)}
 .sig{display:flex;gap:14px;margin-top:8px;font-size:12px;color:var(--mute)}
 .meter{display:inline-block;width:46px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle;margin-left:4px;overflow:hidden}
@@ -54,6 +55,7 @@ function card(t){const m=t.message,s=t.signals;
  const lab=m.label===true?"yes":m.label===false?"no":"";
  return `<div class="msg ${t.tier}" data-id="${esc(m.id)}">
  <div class="top"><span class="from">${esc(m.sender_name||m.sender)}</span><span class="subj">${esc(m.subject)}</span>
+ ${t.due_label?`<span class="due ${t.due_label==="overdue"?"over":""}" title="${esc(t.due||"")}">${esc(t.due_label)}</span>`:""}
  <span class="score">${t.score.toFixed(2)}</span></div>
  <div class="body">${esc(m.body)}</div><div class="why">${esc(t.why)}</div>
  <div class="sig">${meter("automated",s.automation.score)}${meter("relationship",s.relationship.score)}${meter("asks you",s.ask.score)}
@@ -94,13 +96,13 @@ load();
 
 
 def make_server(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask_detector=None,
-                vip: set[str] | None = None, mute: set[str] | None = None) -> ThreadingHTTPServer:
+                vip: set[str] | None = None, mute: set[str] | None = None, now=None) -> ThreadingHTTPServer:
     """Build the HTTP server without starting it (tests bind port 0 and run it in a thread)."""
     path = Path(path)
 
     def triage(mode: str = "full"):
         me, msgs = load_json(path)
-        return Triager(me, msgs, mode=mode, ask_detector=ask_detector, vip=vip, mute=mute).triage()
+        return Triager(me, msgs, mode=mode, ask_detector=ask_detector, vip=vip, mute=mute, now=now).triage()
 
     class Handler(BaseHTTPRequestHandler):
         def _json(self, obj, code=200):
@@ -163,11 +165,12 @@ HIGHLIGHT_TIERS = ("needs_you", "worth_a_look")
 def needs_you_item(t) -> dict:
     m = t.message
     return {"id": m.id, "thread_id": m.thread_id, "sender": m.sender, "sender_name": m.sender_name,
-            "subject": m.subject, "score": round(t.score, 4), "tier": t.tier, "why": t.why}
+            "subject": m.subject, "score": round(t.score, 4), "tier": t.tier, "why": t.why,
+            "due": t.due.isoformat() if t.due else None, "due_label": t.due_label}
 
 
 def serve(path: str | Path, host: str = "127.0.0.1", port: int = 8000, ask_detector=None,
-          vip: set[str] | None = None, mute: set[str] | None = None) -> None:
-    server = make_server(path, host, port, ask_detector, vip, mute)
+          vip: set[str] | None = None, mute: set[str] | None = None, now=None) -> None:
+    server = make_server(path, host, port, ask_detector, vip, mute, now=now)
     print(f"Signal running on http://{host}:{port}  (data: {path})")
     server.serve_forever()

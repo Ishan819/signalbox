@@ -27,7 +27,11 @@ def build_digest(results: list[Triage], name: str = "") -> str:
     lines = [f"# {hello}{len(needs)} message{'s' if len(needs) != 1 else ''} need you", ""]
     for t in needs:
         m = t.message
-        deadline = f" — **due {t.ask.deadline}**" if t.ask.deadline else ""
+        if t.due_label:
+            when = f" ({t.ask.deadline})" if t.ask.deadline else ""
+            deadline = f" — **{t.due_label}**{when}"
+        else:
+            deadline = f" — **due {t.ask.deadline}**" if t.ask.deadline else ""
         lines.append(f"- **{m.sender_name or m.sender}**: {m.subject or m.body[:60]}{deadline}")
         lines.append(f"  - {t.why}")
     if look:

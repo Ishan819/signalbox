@@ -48,8 +48,12 @@ def test_needs_you_feed_lists_only_highlighted_tiers(server):
     assert items, "the synthetic inbox has messages that need you"
     assert {i["tier"] for i in items} <= {"needs_you", "worth_a_look"}
     assert any(i["tier"] == "needs_you" for i in items)
-    assert set(items[0]) == {"id", "thread_id", "sender", "sender_name", "subject", "score", "tier", "why"}
-    assert [i["score"] for i in items] == sorted((i["score"] for i in items), reverse=True)
+    assert set(items[0]) == {"id", "thread_id", "sender", "sender_name", "subject", "score", "tier", "why",
+                             "due", "due_label"}
+    tiers = [i["tier"] for i in items]
+    assert tiers == sorted(tiers, key=lambda t: t != "needs_you")       # needs_you first (by urgency)
+    look = [i["score"] for i in items if i["tier"] == "worth_a_look"]
+    assert look == sorted(look, reverse=True)
 
 
 def test_needs_you_feed_is_not_readable_by_other_web_pages(server):

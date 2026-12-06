@@ -20,6 +20,16 @@ def _positive_int(value: str) -> int:
     return n
 
 
+def _timestamp(value: str):
+    """--now: an ISO 8601 time; without a timezone it's read as local time."""
+    from datetime import datetime
+    try:
+        ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected an ISO 8601 time like 2026-11-14T18:00, got {value}") from exc
+    return ts if ts.tzinfo else ts.astimezone()
+
+
 def _detector(args):
     return LLMAskDetector(args.llm) if getattr(args, "llm", None) else None
 
@@ -35,12 +45,18 @@ def main(argv=None) -> int:
     for name, help_ in [("triage", "print the ranked inbox"), ("eval", "score against labels + ablation"),
                         ("serve", "open the web UI"), ("digest", "short Markdown summary of what needs you"),
                         ("stats", "who floods your inbox and why"),
-                        ("tune", "suggest a needs_you threshold from your labels")]:
+                        ("tune", "suggest a needs_you threshold from your labels"),
+                        ("due", "what's due soon (overdue first), from deadlines in your messages")]:
         s = sub.add_parser(name, help=help_)
         s.add_argument("data", help="Signal JSON file")
         s.add_argument("--llm", choices=["anthropic", "gemini"], help="use an LLM for ask detection")
         s.add_argument("--vip", action="append", default=[], help="always surface this sender or @domain")
         s.add_argument("--mute", action="append", default=[], help="always bury this sender or @domain")
+        if name in ("triage", "digest", "serve", "due"):
+            s.add_argument("--now", type=_timestamp, help="pretend it's this time (ISO 8601), e.g. for the demo inbox")
+        if name == "due":
+            s.add_argument("--hours", type=_positive_int, default=48, help="look this many hours ahead")
+            s.add_argument("--json", action="store_true", help="machine-readable output")
         if name == "triage":
             s.add_argument("--mode", choices=MODES, default="full")
             s.add_argument("--top", type=int, default=15)
@@ -98,7 +114,7 @@ def _run(args) -> int:
         print(f"wrote {len(msgs)} messages to {args.out}")
     elif args.cmd == "triage":
         me, msgs = load_json(args.data)
-        ranked = Triager(me, msgs, mode=args.mode, ask_detector=_detector(args),
+        ranked = Triager(me, msgs, mode=args.mode, ask_detector=_detector(args), now=args.now,
                          vip=set(args.vip), mute=set(args.mute)).triage()[:args.top]
         if args.json:
             print(json.dumps([t.to_dict() for t in ranked], indent=2))
@@ -106,7 +122,7 @@ def _run(args) -> int:
         for t in ranked:
             flag = {"needs_you": "●", "worth_a_look": "○", "low": " "}[t.tier]
             print(f"{flag} {t.score:.2f}  {(t.message.sender_name or t.message.sender)[:22]:<22} "
-                  f"{t.message.subject[:32]:<32}  {t.why[:90]}")
+                  f"{t.message.subject[:32]:<32}  {t.due_label:<11} {t.why[:90]}")
     elif args.cmd == "eval":
         me, msgs = load_json(args.data)
         if not any(m.label is not None for m in msgs):
@@ -129,8 +145,26 @@ def _run(args) -> int:
     elif args.cmd == "digest":
         from .digest import build_digest
         me, msgs = load_json(args.data)
-        results = Triager(me, msgs, ask_detector=_detector(args), vip=set(args.vip), mute=set(args.mute)).triage()
+        results = Triager(me, msgs, ask_detector=_detector(args), now=args.now,
+                          vip=set(args.vip), mute=set(args.mute)).triage()
         print(build_digest(results, me.name))
+    elif args.cmd == "due":
+        from datetime import datetime, timezone
+        from .deadline import due_soon
+        me, msgs = load_json(args.data)
+        now = args.now or datetime.now(timezone.utc)
+        results = Triager(me, msgs, ask_detector=_detector(args), now=now,
+                          vip=set(args.vip), mute=set(args.mute)).triage()
+        soon = due_soon(results, now, hours=args.hours)
+        if args.json:
+            print(json.dumps([t.to_dict() for t in soon], indent=2))
+            return 0
+        if not soon:
+            print(f"Nothing due in the next {args.hours}h.")
+        for t in soon:
+            when = t.due.astimezone().strftime("%a %d %b %H:%M")
+            print(f"{t.due_label:<11} {when}  {(t.message.sender_name or t.message.sender)[:22]:<22} "
+                  f"{t.message.subject[:40]}")
     elif args.cmd == "tune":
         from .evaluate import best_thresholds
         from .scorer import NEEDS_YOU
@@ -148,7 +182,8 @@ def _run(args) -> int:
         print(inbox_stats(Triager(me, msgs, vip=set(args.vip), mute=set(args.mute)).triage()))
     elif args.cmd == "serve":
         from .server import serve
-        serve(args.data, port=args.port, ask_detector=_detector(args), vip=set(args.vip), mute=set(args.mute))
+        serve(args.data, port=args.port, ask_detector=_detector(args), vip=set(args.vip), mute=set(args.mute),
+              now=args.now)
     elif args.cmd == "import-mbox":
         me = Identity(args.name, set(args.me))
         msgs = load_mbox(args.mbox, me, limit=args.limit)

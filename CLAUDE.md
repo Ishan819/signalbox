@@ -22,6 +22,7 @@ python -m pytest -q                                   # Python tests
 node --test extension/tests/*.test.js                 # extension tests (Node's built-in runner)
 python -m signalbox generate --out demo_inbox.json    # labeled synthetic inbox
 python -m signalbox eval demo_inbox.json --learn      # benchmark table, incl. learned weights (4-fold CV)
+python -m signalbox due demo_inbox.json --now 2026-11-14T18:00Z   # deadlines due in 48h (demo is dated Nov 2026)
 python -m signalbox serve demo_inbox.json             # web UI + /api on http://127.0.0.1:8000
 python -m signalbox gmail-sync --dry-run              # score live Gmail without touching labels (needs gmail-auth first)
 ```
@@ -36,7 +37,9 @@ signalbox/
   automation.py    signal 1
   relationship.py  signal 2
   ask.py           signal 3 (heuristic + LLM over plain HTTPS)
-  scorer.py        Triager: combine, VIP/mute, already-replied drop, tiers (NEEDS_YOU, WORTH_A_LOOK), explanations
+  scorer.py        Triager: combine, VIP/mute, already-replied drop, tiers (NEEDS_YOU, WORTH_A_LOOK), explanations,
+                   urgency ranking (urgency_key)
+  deadline.py      deadline phrases -> datetimes (relative to send time, local tz), due labels, due_soon()
   evaluate.py      metrics, ablation, threshold tuning
   learn.py         pure-Python logistic regression
   digest.py        daily summary
@@ -58,6 +61,8 @@ docs/              screenshot used by the README
 - **Standard library only** for the Python package. `dependencies = []` in `pyproject.toml` stays empty;
   HTTP goes through `urllib`. `pytest` is the only dev dependency. The extension uses no npm packages.
 - **Python 3.10+.** CI runs 3.10–3.13, so don't use syntax or stdlib APIs newer than 3.10.
+- **Deadlines depend on the local timezone.** Tests pass `tz=` to `Triager`/`parse_deadline`, or pin
+  `TZ` (see `utc_local_time` in `tests/test_deadline.py`).
 - **Every feature gets a test.** Tests never hit the network or a real account; use the existing seams
   (`GmailClient(request=...)`, `_request(urlopen=..., sleep=...)`, `LLMAskDetector(llm=...)`,
   `watch(sleep=..., max_iterations=...)`, `make_server(port=0)`).

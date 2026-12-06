@@ -94,7 +94,12 @@ flowchart LR
    anything lower is filtered out. The thresholds are `NEEDS_YOU` / `WORTH_A_LOOK` in `scorer.py`;
    `signalbox tune` suggests better ones from your labels. Every result gets a one-line reason such as
    "Priya (you wrote 14 times) · asks you a direct question · deadline: Tuesday".
-6. **Act on it.** Print it (`triage`, `digest`), label it in Gmail (`gmail-sync`), highlight it in Gmail
+6. **Rank by urgency.** Deadline phrases ("by Friday", "6pm today", "tomorrow", "EOD") become real
+   dates, worked out from when the message was sent, in your local timezone. *Needs you* is sorted by
+   due date (overdue first), then "asap"/"urgent", then everything else by score. The UI, `triage` and
+   the digest show "due in 3h" or "overdue". See `signalbox/deadline.py` for exactly how each
+   phrase is read.
+7. **Act on it.** Print it (`triage`, `digest`), label it in Gmail (`gmail-sync`), highlight it in Gmail
    web (Chrome extension), or label it yourself in the web UI. Your labels feed `eval`, `tune` and
    `--learn`.
 
@@ -138,10 +143,15 @@ python -m signalbox serve demo_inbox.json            # http://127.0.0.1:8000
 python -m signalbox eval demo_inbox.json             # metrics + ablation table
 python -m signalbox triage demo_inbox.json --top 10  # terminal view (add --json for scripts)
 python -m signalbox digest demo_inbox.json           # short Markdown summary of what needs you
+python -m signalbox due demo_inbox.json              # what's overdue or due in the next 48h (--hours)
 python -m signalbox stats demo_inbox.json            # who floods your inbox (unsubscribe candidates)
 python -m signalbox eval demo_inbox.json --learn     # also fit weights on your labels
 python -m signalbox tune demo_inbox.json             # suggest a needs-you threshold
 ```
+
+**Demo time:** the demo inbox is dated 14 Nov 2026, so against today's date every deadline is
+overdue. Add `--now 2026-11-14T18:00Z` to `triage`, `digest`, `due` or `serve` to view it as of that
+day.
 
 **Overrides:** `--vip boss@corp.com` or `--vip @corp.com` always surfaces a sender or a whole domain;
 `--mute` always buries one. Both work with `triage`, `digest`, `stats` and `serve`.

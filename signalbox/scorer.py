@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 
 from .ask import AskResult, HeuristicAskDetector
 from .automation import AutomationAnalyzer, AutomationResult
+from .deadline import due_label, parse_deadline
 from .models import Identity, Message
 from .relationship import RelationshipGraph, RelationshipResult
 
@@ -28,11 +29,15 @@ class Triage:
     ask: AskResult
     signals: dict = field(default_factory=dict)
     replied: bool = False                   # you replied in this thread after it arrived
+    due: datetime | None = None             # parsed deadline, if the ask had one
+    urgent: bool = False                    # "asap" / "urgent" with no date
+    due_label: str = ""                     # "due in 3h", "overdue", "urgent" or ""
 
     def to_dict(self) -> dict:
         return {
             "message": self.message.to_dict(), "score": round(self.score, 4), "tier": self.tier,
             "why": self.why, "replied": self.replied,
+            "due": self.due.isoformat() if self.due else None, "urgent": self.urgent, "due_label": self.due_label,
             "signals": {
                 "automation": {"score": round(self.automation.score, 3), "reasons": self.automation.reasons},
                 "relationship": {"score": round(self.relationship.score, 3), "reasons": self.relationship.reasons},
@@ -67,10 +72,12 @@ def explain(m: Message, a: AutomationResult, r: RelationshipResult, k: AskResult
 class Triager:
     def __init__(self, me: Identity, messages: list[Message], mode: str = "full",
                  ask_detector=None, now: datetime | None = None,
-                 vip: set[str] | None = None, mute: set[str] | None = None):
+                 vip: set[str] | None = None, mute: set[str] | None = None, tz: tzinfo | None = None):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.me, self.messages, self.mode = me, messages, mode
+        self.now = now or datetime.now(timezone.utc)    # for "due in 3h" / "overdue"
+        self.tz = tz                                    # deadlines are read in this zone (None = local)
         # Manual overrides: an address, a Slack id, or a whole domain written as "@example.com".
         self.vip = {v.lower() for v in vip or ()}
         self.mute = {v.lower() for v in mute or ()}
@@ -124,13 +131,31 @@ class Triager:
         why = explain(m, a, r, k, tier)
         if replied:
             why = f"{REPLIED} · {why}"
-        return Triage(m, s, tier, why, a, r, k, replied=replied)
+        due, urgent = None, False
+        if k.deadline:                      # only parse dates when the ask detector saw a deadline
+            dl = parse_deadline(m.text, m.timestamp, self.tz)
+            if dl.due is None:              # e.g. the LLM's own wording ("Friday afternoon")
+                fallback = parse_deadline(k.deadline, m.timestamp, self.tz)
+                dl.due, dl.urgent = fallback.due, dl.urgent or fallback.urgent
+            due, urgent = dl.due, dl.urgent
+        return Triage(m, s, tier, why, a, r, k, replied=replied, due=due, urgent=urgent,
+                      due_label=due_label(due, self.now, urgent))
 
     @staticmethod
     def _matches(sender: str, rules: set[str]) -> bool:
         return sender in rules or ("@" in sender and "@" + sender.rsplit("@", 1)[1] in rules)
 
     def triage(self) -> list[Triage]:
+        """Ranked results: needs_you by urgency (dated, soonest/overdue first; then urgent; then the
+        rest by score), followed by everything else by score."""
         results = [self.score_one(m) for m in self.inbound()]
-        results.sort(key=lambda t: (-t.score, -t.message.timestamp.timestamp()))
+        results.sort(key=urgency_key)
         return results
+
+
+def urgency_key(t: Triage) -> tuple:
+    if t.tier != "needs_you":
+        return (1, 0, 0.0, -t.score, -t.message.timestamp.timestamp())
+    if t.due is not None:
+        return (0, 0, t.due.timestamp(), -t.score, -t.message.timestamp.timestamp())
+    return (0, 1 if t.urgent else 2, 0.0, -t.score, -t.message.timestamp.timestamp())
