@@ -195,8 +195,13 @@ def _run(args) -> int:
         def problem(text):
             print(f"warning: {text}", file=sys.stderr)
 
+        def unlabeled(m):
+            print(f"replied:   {(m.sender_name or m.sender)[:30]:<30} {m.subject[:60]}  (label removed)"
+                  if not args.dry_run else
+                  f"replied:   {(m.sender_name or m.sender)[:30]:<30} {m.subject[:60]}  (would remove label)")
+
         sync_kwargs = dict(name=args.name, limit=args.limit, query=args.query, dry_run=args.dry_run,
-                           on_problem=problem)
+                           on_problem=problem, on_unlabeled=unlabeled)
         if args.watch:
             gmail_sync.watch(client_factory, args.cache, interval=args.interval, on_sync=report, **sync_kwargs)
         else:

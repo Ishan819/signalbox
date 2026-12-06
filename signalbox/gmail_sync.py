@@ -2,7 +2,8 @@
 
 sync_once() does one pass: pull recent inbox + sent mail into a local Signal JSON cache
 (sent mail builds the relationship graph, same as import-mbox), score the whole cache, and
-apply a "Needs-You" Gmail label to newly-seen inbox messages that score in that tier.
+apply a "Needs-You" Gmail label to newly-seen inbox messages that score in that tier. Once you
+reply in the thread, the label comes off again (the message no longer needs you).
 
 watch() repeats that forever on an interval (default 10 minutes), the way a real Gmail live
 mode runs: a sync error is reported but never kills the loop, same as the LLM-unavailable
@@ -74,8 +75,12 @@ def _save_labeled_ids(path: Path, ids: set[str]) -> None:
 
 
 def sync_once(client: GmailClient, cache_path: str | Path, name: str = "Me", limit: int = 50,
-             query: str = "newer_than:7d", dry_run: bool = False, on_problem=None) -> list[Message]:
+             query: str = "newer_than:7d", dry_run: bool = False, on_problem=None,
+             on_unlabeled=None) -> list[Message]:
     """One sync pass. Returns the inbox messages newly labeled "Needs-You" this run.
+
+    Messages labeled on an earlier run that you have since replied to get the label removed, and
+    are passed to `on_unlabeled` (with dry_run they're only reported).
 
     Raises GmailAuthError / GmailAPIError only when nothing useful can be done (bad credentials,
     or Gmail unreachable for the profile/list calls). Per-message failures go to `on_problem`.
@@ -122,6 +127,24 @@ def sync_once(client: GmailClient, cache_path: str | Path, name: str = "Me", lim
             labeled_ids.add(msg_id)
             _save_labeled_ids(state_path, labeled_ids)   # after each label: a crash can't cause a relabel
         newly_labeled.append(triage.message)
+
+    for msg_id in sorted(labeled_ids):
+        triage = ranked.get(msg_id)
+        if triage is None or not triage.replied:
+            continue
+        if not dry_run:
+            try:
+                label_id = label_id or ensure_label(client, LABEL_NAME)
+                client.modify_message(msg_id, remove_label_ids=[label_id])
+            except GmailAuthError:
+                raise
+            except GmailAPIError as exc:
+                _report(on_problem, f"couldn't remove the label from {msg_id} ({triage.message.subject!r}): {exc}")
+                continue          # still recorded as labeled, so the next sync retries the removal
+            labeled_ids.discard(msg_id)
+            _save_labeled_ids(state_path, labeled_ids)
+        if on_unlabeled:
+            on_unlabeled(triage.message)
     return newly_labeled
 
 

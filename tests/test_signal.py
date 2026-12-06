@@ -150,3 +150,60 @@ def test_best_thresholds():
     res = best_thresholds([0.9, 0.8, 0.7, 0.6, 0.2], [True, False, True, False, False])
     assert res["catch_everything"] == (0.7, 2 / 3, 1.0)
     assert res["best_f1"][2] == 1.0
+
+
+# ------------------------------------------------------------ replied threads
+ASK_BODY = "Hey, can you review the launch doc and send me your comments by Friday?"
+
+
+def _friend_history():
+    return [msg(i, "me@x.com", "ok", recipients=["priya@x.org"]) for i in range(5)]
+
+
+def test_message_you_replied_to_leaves_needs_you():
+    ask = msg(10, "priya@x.org", ASK_BODY, sender_name="Priya", thread_id="t1")
+    reply = msg(11, "me@x.com", "Sure, done.", recipients=["priya@x.org"], thread_id="t1")
+    before = Triager(ME, _friend_history() + [ask]).score_one(ask)
+    after = Triager(ME, _friend_history() + [ask, reply]).score_one(ask)
+    assert before.tier == "needs_you" and not before.replied
+    assert after.tier == "low" and after.replied
+    assert after.why.startswith("you already replied")
+    assert after.score < before.score
+    assert after.to_dict()["replied"] is True
+
+
+def test_a_reply_before_the_message_or_in_another_thread_does_not_count():
+    ask = msg(10, "priya@x.org", ASK_BODY, thread_id="t1")
+    earlier = msg(9, "me@x.com", "Here's the doc.", recipients=["priya@x.org"], thread_id="t1")
+    elsewhere = msg(11, "me@x.com", "Unrelated.", recipients=["priya@x.org"], thread_id="t2")
+    t = Triager(ME, _friend_history() + [earlier, ask, elsewhere]).score_one(ask)
+    assert t.tier == "needs_you" and not t.replied
+
+
+def test_follow_up_after_your_reply_still_needs_you():
+    first = msg(10, "priya@x.org", ASK_BODY, thread_id="t1")
+    reply = msg(11, "me@x.com", "Which doc?", recipients=["priya@x.org"], thread_id="t1")
+    follow = msg(12, "priya@x.org", "The launch one. Can you send comments by Friday?", thread_id="t1")
+    tri = Triager(ME, _friend_history() + [first, reply, follow])
+    assert tri.score_one(first).replied
+    assert tri.score_one(follow).tier == "needs_you"
+
+
+def test_vip_message_is_still_dropped_once_you_replied():
+    ask = msg(10, "boss@corp.com", "Can you send the numbers?", thread_id="t1")
+    reply = msg(11, "me@x.com", "Sent.", recipients=["boss@corp.com"], thread_id="t1")
+    assert Triager(ME, [ask], vip={"boss@corp.com"}).score_one(ask).tier == "needs_you"
+    assert Triager(ME, [ask, reply], vip={"boss@corp.com"}).score_one(ask).tier == "low"
+
+
+def test_slack_thread_reply_counts_but_not_across_channels():
+    me = Identity("Ishan", {"u_me"})
+    ask = Message(id="dev-1.0", channel="slack", sender="u_alex", recipients=[], mentions=["u_me"],
+                  body="<@u_me> can you merge my PR before standup?", thread_id="1.0",
+                  timestamp=T0)
+    reply = Message(id="dev-2.0", channel="slack", sender="u_me", body="merged", thread_id="1.0",
+                    timestamp=T0 + timedelta(minutes=5))
+    same_id_email = Message(id="e1", channel="email", sender="u_me", body="x", thread_id="1.0",
+                            timestamp=T0 + timedelta(minutes=5))
+    assert Triager(me, [ask, reply]).score_one(ask).replied
+    assert not Triager(me, [ask, same_id_email]).score_one(ask).replied

@@ -36,7 +36,7 @@ signalbox/
   automation.py    signal 1
   relationship.py  signal 2
   ask.py           signal 3 (heuristic + LLM over plain HTTPS)
-  scorer.py        Triager: combine, VIP/mute, tiers (NEEDS_YOU, WORTH_A_LOOK), explanations
+  scorer.py        Triager: combine, VIP/mute, already-replied drop, tiers (NEEDS_YOU, WORTH_A_LOOK), explanations
   evaluate.py      metrics, ablation, threshold tuning
   learn.py         pure-Python logistic regression
   digest.py        daily summary
@@ -45,7 +45,7 @@ signalbox/
   server.py        make_server()/serve(): web UI, /api/triage, /api/label, /api/needs-you
   gmail_auth.py    OAuth (loopback + PKCE), token refresh, GmailAuthError
   gmail_api.py     Gmail REST client with retries; Gmail message -> Message
-  gmail_sync.py    sync_once() and watch(): cache, score, apply Needs-You label
+  gmail_sync.py    sync_once() and watch(): cache, score, apply Needs-You label, remove it once you reply
 extension/         Chrome extension, Manifest V3, plain JS, no build step
   match.js         pure id-matching logic (the only part with tests)
   tests/           node:test tests for match.js

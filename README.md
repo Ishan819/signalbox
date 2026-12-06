@@ -87,6 +87,9 @@ flowchart LR
    to that person, and its automation penalty drops to 30%.
 4. **Combine** with the formula above. **VIP** senders and domains get at least the needs-you score;
    **muted** ones get multiplied by 0.1.
+   **Already answered:** if you posted in the same thread (email or Slack) *after* a message arrived,
+   it's handled. Its score is multiplied by 0.2, which always lands it below *worth a look*, and its
+   reason starts with "you already replied". A follow-up that arrives after your reply still counts.
 5. **Tier and explain.** A score of 0.50 or more is *needs you*, 0.22 or more is *worth a look*, and
    anything lower is filtered out. The thresholds are `NEEDS_YOU` / `WORTH_A_LOOK` in `scorer.py`;
    `signalbox tune` suggests better ones from your labels. Every result gets a one-line reason such as
@@ -195,6 +198,8 @@ delete anything or send mail as you. Each sync pulls recent inbox and sent mail 
 `newer_than:7d`) into a local cache (`--cache`, default `gmail_cache.json`). The cache is a normal Signal
 JSON file, so you can point `triage`, `eval` or `serve` at it like any other inbox. A `.labeled.json`
 sidecar tracks what's already been labeled, so re-running (or `--watch`) never touches a message twice.
+Once you reply in a labeled thread, the next sync removes the `Needs-You` label again (`--dry-run`
+only reports it).
 
 **When things go wrong:**
 

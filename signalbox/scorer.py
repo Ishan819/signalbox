@@ -11,6 +11,10 @@ from .relationship import RelationshipGraph, RelationshipResult
 
 MODES = ("headers", "headers+relationship", "full")
 NEEDS_YOU, WORTH_A_LOOK = 0.5, 0.22
+# A message you already replied to (later, in the same thread) is handled: its score is scaled by this
+# factor, which keeps every replied message below WORTH_A_LOOK (max 0.2 < 0.22) while preserving order.
+REPLIED_FACTOR = 0.2
+REPLIED = "you already replied"
 
 
 @dataclass
@@ -23,11 +27,12 @@ class Triage:
     relationship: RelationshipResult
     ask: AskResult
     signals: dict = field(default_factory=dict)
+    replied: bool = False                   # you replied in this thread after it arrived
 
     def to_dict(self) -> dict:
         return {
             "message": self.message.to_dict(), "score": round(self.score, 4), "tier": self.tier,
-            "why": self.why,
+            "why": self.why, "replied": self.replied,
             "signals": {
                 "automation": {"score": round(self.automation.score, 3), "reasons": self.automation.reasons},
                 "relationship": {"score": round(self.relationship.score, 3), "reasons": self.relationship.reasons},
@@ -72,6 +77,21 @@ class Triager:
         self.automation = AutomationAnalyzer(me, messages)
         self.graph = RelationshipGraph(me, messages, now=now)
         self.ask = ask_detector or HeuristicAskDetector()
+        # Latest time you posted in each thread. Keyed by channel too: a Slack thread_ts and an
+        # email thread id live in different namespaces.
+        self.my_last_post: dict[tuple[str, str], datetime] = {}
+        for m in messages:
+            if m.thread_id and me.is_me(m.sender):
+                key = (m.channel, m.thread_id)
+                if key not in self.my_last_post or m.timestamp > self.my_last_post[key]:
+                    self.my_last_post[key] = m.timestamp
+
+    def replied_after(self, m: Message) -> bool:
+        """True if you posted in m's thread after m arrived (so the ball is no longer in your court)."""
+        if not m.thread_id:
+            return False
+        mine = self.my_last_post.get((m.channel, m.thread_id))
+        return mine is not None and mine > m.timestamp
 
     def inbound(self) -> list[Message]:
         return [m for m in self.messages if not self.me.is_me(m.sender)]
@@ -97,8 +117,14 @@ class Triager:
         elif self._matches(m.sender, self.vip):
             s = max(s, NEEDS_YOU + 0.5 * (1 - NEEDS_YOU) * k.score)
             r.reasons.insert(0, "VIP sender")
+        replied = self.replied_after(m)
+        if replied:                         # applied last: even a VIP message is handled once you answer
+            s = min(s * REPLIED_FACTOR, WORTH_A_LOOK * 0.99)
         tier = "needs_you" if s >= NEEDS_YOU else "worth_a_look" if s >= WORTH_A_LOOK else "low"
-        return Triage(m, s, tier, explain(m, a, r, k, tier), a, r, k)
+        why = explain(m, a, r, k, tier)
+        if replied:
+            why = f"{REPLIED} · {why}"
+        return Triage(m, s, tier, why, a, r, k, replied=replied)
 
     @staticmethod
     def _matches(sender: str, rules: set[str]) -> bool:

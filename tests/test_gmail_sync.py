@@ -36,6 +36,7 @@ class FakeGmailClient:
         self.inbox_ids, self.sent_ids, self.raws = inbox_ids, sent_ids, raws
         self.labels = []
         self.modified = []
+        self.removed = []
         self.list_calls = 0
 
     def profile(self):
@@ -57,7 +58,10 @@ class FakeGmailClient:
         return label
 
     def modify_message(self, msg_id, add_label_ids=(), remove_label_ids=()):
-        self.modified.append((msg_id, list(add_label_ids)))
+        if add_label_ids:
+            self.modified.append((msg_id, list(add_label_ids)))
+        if remove_label_ids:
+            self.removed.append((msg_id, list(remove_label_ids)))
         return {}
 
 
@@ -236,3 +240,59 @@ def test_watch_stops_on_auth_error(tmp_path):
               on_sync=lambda labeled, err: cycles.append(err), sleep=sleeps.append)
     assert len(cycles) == 1 and isinstance(cycles[0], GmailAuthError)
     assert sleeps == []                                 # didn't keep retrying every interval
+
+
+# ------------------------------------------------------------ replied threads
+LATER = "Wed, 25 Nov 2026 11:00:00 +0000"     # an hour after _raw's default Date
+
+
+def _in_thread(raw, thread_id):
+    return {**raw, "threadId": thread_id}
+
+
+def test_label_is_removed_once_you_reply_in_the_thread(tmp_path):
+    ask = _in_thread(ASK, "t-1")
+    client = FakeGmailClient(["ask1"], [], {"ask1": ask})
+    cache_path = tmp_path / "cache.json"
+    assert [m.id for m in sync_once(client, cache_path, limit=10)] == ["ask1"]
+
+    reply = _in_thread(_raw("sent1", "me@x.com", "re: Quick favor", "Done!", to="priya@x.org", date=LATER), "t-1")
+    client.sent_ids, client.raws["sent1"] = ["sent1"], reply
+    unlabeled = []
+    assert sync_once(client, cache_path, limit=10, on_unlabeled=unlabeled.append) == []
+
+    label_id = client.labels[0]["id"]
+    assert client.removed == [("ask1", [label_id])]
+    assert [m.id for m in unlabeled] == ["ask1"]
+    assert json.loads(cache_path.with_suffix(".labeled.json").read_text()) == []
+
+    sync_once(client, cache_path, limit=10)            # nothing left to remove or relabel
+    assert len(client.removed) == 1 and len(client.modified) == 1
+
+
+def test_replied_label_removal_is_only_reported_in_dry_run(tmp_path):
+    ask = _in_thread(ASK, "t-1")
+    reply = _in_thread(_raw("sent1", "me@x.com", "re", "Done!", to="priya@x.org", date=LATER), "t-1")
+    client = FakeGmailClient(["ask1"], [], {"ask1": ask, "sent1": reply})
+    cache_path = tmp_path / "cache.json"
+    sync_once(client, cache_path, limit=10)
+    client.sent_ids = ["sent1"]
+    unlabeled = []
+    sync_once(client, cache_path, limit=10, dry_run=True, on_unlabeled=unlabeled.append)
+    assert [m.id for m in unlabeled] == ["ask1"] and client.removed == []
+    assert json.loads(cache_path.with_suffix(".labeled.json").read_text()) == ["ask1"]
+
+
+def test_failed_label_removal_is_retried_next_run(tmp_path):
+    ask = _in_thread(ASK, "t-1")
+    reply = _in_thread(_raw("sent1", "me@x.com", "re", "Done!", to="priya@x.org", date=LATER), "t-1")
+    client = FlakyClient(["ask1"], [], {"ask1": ask, "sent1": reply})
+    cache_path = tmp_path / "cache.json"
+    sync_once(client, cache_path, limit=10)
+    client.sent_ids = ["sent1"]
+    client.modify_errors = {"ask1": GmailAPIError("HTTP 503")}
+    problems = []
+    sync_once(client, cache_path, limit=10, on_problem=problems.append)
+    assert client.removed == [] and "couldn't remove the label from ask1" in problems[0]
+    sync_once(client, cache_path, limit=10)
+    assert [msg_id for msg_id, _ in client.removed] == ["ask1"]
